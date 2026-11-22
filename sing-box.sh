@@ -7370,7 +7370,7 @@ create_shortcut() {
   cat > ${WORK_DIR}/sb.sh << EOF
 #!/usr/bin/env bash
 
-bash <(wget --no-check-certificate -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \$@
+bash <(wget --no-check-certificate -qO- https://raw.githubusercontent.com/anzhujack/sing-box-script/main/sing-box.sh) \$@
 EOF
   chmod +x ${WORK_DIR}/sb.sh
   ln -sf ${WORK_DIR}/sb.sh /usr/bin/sb
@@ -7974,6 +7974,32 @@ version() {
 }
 
 # 判断当前 Sing-box 的运行状态，并对应的给菜单和动作赋值
+# 取回 ylx2016 的 tcpx.sh 内核脚本，执行前修掉两个已知问题：
+#   1) 它把 XanMod 源写成 `deb.xanmod.org releases main`，`releases` 这个 dist 已经 404，
+#      在 Debian 13 / Ubuntu 24.04 上 apt 会报 "does not have a Release file" 后继续跑，
+#      最后只剩一个空源，包自然装不上；
+#   2) 随后的 apt install 不检查退出码，包没装上也照样打印"内核安装完毕"。
+# 这里按 /etc/os-release 的代号改写源（仓库没有该代号时回退 bookworm），
+# 并让 apt 失败时直接中断，避免把失败当成成功。
+tcpx_run() {
+  local tmp cn rc
+  tmp=$(mktemp /tmp/tcpx.XXXXXX) || { info " tcpx.sh: mktemp failed"; return 1; }
+  if ! wget --no-check-certificate -qO "$tmp" ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh || [ ! -s "$tmp" ]; then
+    rm -f "$tmp"; info " tcpx.sh download failed"; return 1
+  fi
+  cn=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME}")
+  [ -n "$cn" ] || cn=bookworm
+  if ! wget --spider -q --timeout=8 "https://deb.xanmod.org/dists/${cn}/Release" 2>/dev/null; then
+    info " xanmod: no ${cn} repo, fallback to bookworm"
+    cn=bookworm
+  fi
+  sed -i "s|http://deb.xanmod.org releases main|https://deb.xanmod.org ${cn} main|" "$tmp"
+  sed -i '/pkg_name}-x64v[123]"/s/ -y$/ -y || { echo -e "\\n${ERROR} XanMod install failed, see apt output above"; return 1; }/' "$tmp"
+  bash "$tmp"; rc=$?
+  rm -f "$tmp"
+  return $rc
+}
+
 menu_setting() {
   if [[ "${STATUS[0]}" =~ $(text 27)|$(text 28) ]]; then
     OPTION[1]="1 .  $(text 29)"
@@ -8016,7 +8042,7 @@ menu_setting() {
     ACTION[4]() { change_argo; exit; }
     ACTION[5]() { change_config; exit; }
     ACTION[6]() { version; exit; }
-    ACTION[7]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh); exit; }
+    ACTION[7]() { tcpx_run; exit; }
     ACTION[8]() { change_protocols; exit; }
     ACTION[9]() { uninstall; exit; }
     ACTION[10]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/argox/main/argox.sh) -$L; exit; }
@@ -8038,7 +8064,7 @@ menu_setting() {
     ACTION[3]() { IS_SUB=no_sub; IS_ARGO=is_argo; install_sing-box; export_list install; create_shortcut; exit; }
     ACTION[4]() { IS_SUB=is_sub; IS_ARGO=no_argo; install_sing-box; export_list install; create_shortcut; exit; }
     ACTION[5]() { install_sing-box; export_list install; create_shortcut; exit; }
-    ACTION[6]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh); exit; }
+    ACTION[6]() { tcpx_run; exit; }
     ACTION[7]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/argox/main/argox.sh) -$L; exit; }
     ACTION[8]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
     ACTION[9]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://tcp.hy2.sh/); exit; }
@@ -8189,7 +8215,7 @@ for z in ${!ALL_PARAMETER[@]}; do
       check_system_info; check_arch; version; exit 0
       ;;
     -B )
-      bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh); exit
+      tcpx_run; exit
       ;;
     -R )
       change_protocols; exit 0
