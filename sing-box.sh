@@ -5509,6 +5509,7 @@ EOF
             "tag":"${NODE_NAME[15]} ${NODE_TAG[4]}",
             "listen":"::",
             "listen_port":$PORT_SHADOWSOCKS,
+            "tcp_fast_open":true,
             "method":"${SHADOWSOCKS_METHOD}",
             "password":"${SHADOWSOCKS_PASSWORD}",
             "multiplex":{
