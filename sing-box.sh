@@ -6390,9 +6390,37 @@ install_sing-box() {
   fi
 }
 
+# 下载单个文件到指定路径：先强制 IPv4（wget / curl），IPv4 全失败再放开地址族。
+# raw.githubusercontent.com 会间歇对 IPv4/IPv6 都返回 503 Backend.max_conn reached，由调用方重试。
+fetch_url_to_file() {
+  local url="$1" out="$2" rc
+  if command -v wget >/dev/null 2>&1; then
+    : > "$out"
+    wget -4 --no-check-certificate -q --timeout=10 --tries=1 -O "$out" "$url" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] && [ -s "$out" ] && return 0
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    : > "$out"
+    curl -4 -fsSL --connect-timeout 5 --max-time 20 -o "$out" "$url" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] && [ -s "$out" ] && return 0
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    : > "$out"
+    wget --no-check-certificate -q --timeout=10 --tries=1 -O "$out" "$url" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] && [ -s "$out" ] && return 0
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    : > "$out"
+    curl -fsSL --connect-timeout 5 --max-time 20 -o "$out" "$url" 2>/dev/null; rc=$?
+    [ "$rc" -eq 0 ] && [ -s "$out" ] && return 0
+  fi
+  return 1
+}
+
 # 幂等准备订阅模板。下载先写 .part 再原子替换，避免动态模板复制到半写入文件。
+# 每个模板按 check_cdn 线路 / 直连 / 内置镜像逐个试，最多 4 轮，扛住 raw 的瞬时 503。
 ensure_subscription_templates() {
-  local TPL_NAME TPL_URL TPL_FILE TPL_PART MISSING=false
+  local TPL_NAME TPL_URL TPL_FILE TPL_PART MISSING=false round url ok
   for TPL_NAME in clash clash2 sing-box-template; do
     TPL_FILE="${TEMP_DIR}/${TPL_NAME}"
     [ -s "$TPL_FILE" ] && continue
@@ -6402,8 +6430,18 @@ ensure_subscription_templates() {
       TPL_URL="$TPL_NAME"
     fi
     TPL_PART="${TPL_FILE}.part"
-    rm -f "$TPL_PART"
-    if wget --no-check-certificate --continue --tries=2 --timeout=10 -qO "$TPL_PART" "${GH_PROXY}${SUBSCRIBE_TEMPLATE}/${TPL_URL}" 2>/dev/null && [ -s "$TPL_PART" ]; then
+    local -a tpl_urls=("${SUBSCRIBE_TEMPLATE}/${TPL_URL}")
+    if [ -n "$GH_PROXY" ]; then tpl_urls=("${GH_PROXY}${SUBSCRIBE_TEMPLATE}/${TPL_URL}" "${SUBSCRIBE_TEMPLATE}/${TPL_URL}"); fi
+    for url in "${GITHUB_PROXY[@]}"; do tpl_urls+=("${url}${SUBSCRIBE_TEMPLATE}/${TPL_URL}"); done
+    ok=''
+    for round in 1 2 3 4; do
+      for url in "${tpl_urls[@]}"; do
+        if fetch_url_to_file "$url" "$TPL_PART"; then ok=1; break; fi
+      done
+      [ -n "$ok" ] && break
+      sleep 1
+    done
+    if [ -n "$ok" ] && [ -s "$TPL_PART" ]; then
       mv -f "$TPL_PART" "$TPL_FILE"
     else
       rm -f "$TPL_PART"

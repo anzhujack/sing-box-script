@@ -22,6 +22,10 @@
 
 顺手把 `create_shortcut` 生成的 `/usr/bin/sb` 指向这个 fork，装完之后 `sb` 用的就是打过补丁的版本。
 
+## 订阅模板下载
+
+`ensure_subscription_templates()` 下载 `clash` / `clash2` / `sing-box` 模板时也会被 GitHub raw 的瞬时 `503 Backend.max_conn reached` 打到，表现为 `下载订阅模板失败。`。现在每个模板优先 IPv4、`wget` 失败换 `curl`，并按 `check_cdn` 线路 / 直连 / 内置镜像逐个尝试，最多重试 4 轮，成功后再原子替换到 `${TEMP_DIR}`。
+
 ## 实测
 
 Debian 13（6.12.41 cloud 内核）上跑 `sb → 7 → 10`：
