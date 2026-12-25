@@ -7983,10 +7983,30 @@ version() {
 # 这里按 /etc/os-release 的代号改写源（仓库没有该代号时回退 bookworm），
 # 并让 apt 失败时直接中断，避免把失败当成成功。
 tcpx_run() {
-  local tmp cn rc
+  local tmp cn rc url err ok
   tmp=$(mktemp /tmp/tcpx.XXXXXX) || { info " tcpx.sh: mktemp failed"; return 1; }
-  if ! wget --no-check-certificate -qO "$tmp" ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh || [ ! -s "$tmp" ]; then
-    rm -f "$tmp"; info " tcpx.sh download failed"; return 1
+  # 下载 tcpx.sh：先走 check_cdn 选中的线路，失败再直连、再逐个试内置镜像。
+  # wget 默认会重试很久，这里限定单次超时并保留最后的报错，失败时能看出原因。
+  local base='https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh'
+  local -a urls=()
+  if [ -n "$GH_PROXY" ]; then urls+=("${GH_PROXY}${base}"); fi
+  urls+=("$base")
+  for url in "${GITHUB_PROXY[@]}"; do urls+=("${url}${base}"); done
+  ok=''; rc=1; err=''
+  for url in "${urls[@]}"; do
+    : > "$tmp"
+    err=$(wget --no-check-certificate -nv --timeout=15 --tries=1 -O "$tmp" "$url" 2>&1); rc=$?
+    if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; break; fi
+    if command -v curl >/dev/null 2>&1; then
+      : > "$tmp"
+      err=$(curl -fsSL --connect-timeout 8 --max-time 30 -o "$tmp" "$url" 2>&1); rc=$?
+      if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; break; fi
+    fi
+  done
+  if [ -z "$ok" ]; then
+    rm -f "$tmp"
+    info " tcpx.sh download failed: rc=${rc}, last error: $(echo "$err" | tail -n 1)"
+    return 1
   fi
   cn=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME}")
   [ -n "$cn" ] || cn=bookworm

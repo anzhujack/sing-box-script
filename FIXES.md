@@ -15,6 +15,7 @@
 新增 `tcpx_run()`，`sb -b`、菜单 `[6]`、菜单 `[7]` 三处调用统一走它：
 
 - 把 `tcpx.sh` 下载到临时文件再执行，不再 `bash <(wget ...)` 直连进程替换；
+- 下载 `tcpx.sh` 时先走 `check_cdn` 选中的线路，失败再直连并逐个试内置镜像；失败时输出返回码和最后一条错误，不再只报一句下载失败；
 - 按 `/etc/os-release` 的 `VERSION_CODENAME` 把源改写成
   `https://deb.xanmod.org <代号> main`；仓库里没有该代号时回退 `bookworm`；
 - 给 `linux-xanmod-*-x64v1/v2/v3` 的安装行补上失败退出，不再假报「安装完毕」。
