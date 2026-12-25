@@ -7987,25 +7987,31 @@ tcpx_run() {
   tmp=$(mktemp /tmp/tcpx.XXXXXX) || { info " tcpx.sh: mktemp failed"; return 1; }
   # 下载 tcpx.sh：先走 check_cdn 选中的线路，失败再直连、再逐个试内置镜像。
   # wget 默认会重试很久，这里限定单次超时并保留最后的报错，失败时能看出原因。
+  # 每个地址都先强制 IPv4：nnc 这类双栈机走 raw.githubusercontent.com 的 IPv6 边缘会
+  # 间歇返回 503 Backend.max_conn reached，同一时刻 IPv4 一直 200；IPv4 全失败时再放开地址族兜底。
   local base='https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcpx.sh'
   local -a urls=()
   if [ -n "$GH_PROXY" ]; then urls+=("${GH_PROXY}${base}"); fi
   urls+=("$base")
   for url in "${GITHUB_PROXY[@]}"; do urls+=("${url}${base}"); done
   ok=''; rc=1; err=''
-  for url in "${urls[@]}"; do
+  fetch_tcpx() {
+    local family="$1"
     : > "$tmp"
-    err=$(wget --no-check-certificate -nv --timeout=15 --tries=1 -O "$tmp" "$url" 2>&1); rc=$?
-    if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; break; fi
+    err=$(wget $family --no-check-certificate -nv --timeout=15 --tries=1 -O "$tmp" "$url" 2>&1); rc=$?
+    if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; return 0; fi
     if command -v curl >/dev/null 2>&1; then
       : > "$tmp"
-      err=$(curl -fsSL --connect-timeout 8 --max-time 30 -o "$tmp" "$url" 2>&1); rc=$?
-      if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; break; fi
+      err=$(curl $family -fsSL --connect-timeout 8 --max-time 30 -o "$tmp" "$url" 2>&1); rc=$?
+      if [ "$rc" -eq 0 ] && [ -s "$tmp" ] && head -n 1 "$tmp" | grep -q '^#!'; then ok=1; return 0; fi
     fi
-  done
+    return 1
+  }
+  for url in "${urls[@]}"; do fetch_tcpx -4 && break; done
+  if [ -z "$ok" ]; then for url in "${urls[@]}"; do fetch_tcpx '' && break; done; fi
   if [ -z "$ok" ]; then
     rm -f "$tmp"
-    info " tcpx.sh download failed: rc=${rc}, last error: $(echo "$err" | tail -n 1)"
+    info " tcpx.sh download failed: rc=${rc}, url=${url}, last error: $(echo "$err" | tail -n 1)"
     return 1
   fi
   cn=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME}")
